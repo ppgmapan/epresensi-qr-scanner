@@ -38,7 +38,7 @@
  function stopCameraAsync(){var old=scanner;scanner=null;if(!old)return Promise.resolve();var stopped;try{stopped=old.stop();}catch(e){stopped=Promise.resolve();}return Promise.resolve(stopped).catch(function(){}).then(function(){try{old.clear();}catch(e){}if(reader)reader.innerHTML='';});}
  function sendValue(value){value=String(value||'').trim();if(!value||busy)return;busy=true;if(scanMode!=='continuous')stopCamera();if(!window.opener||window.opener.closed||!parentOrigin||!token){if(fallback)fallback.style.display='block';var input=document.getElementById('manualValue');if(input)input.value=value;setStatus('QR terbaca, tetapi tab aplikasi utama tidak terhubung. Buka pemindai dari tombol QR pada e-PRESENSI.','error');busy=false;return;}setStatus(scanMode==='continuous'?'QR terbaca. Sedang memeriksa dan mencatat kehadiran…':'QR terbaca. Kembali ke halaman e-PRESENSI…','info');try{window.opener.postMessage({type:'PPG_QR_SCANNED',token:token,value:value},parentOrigin);try{window.opener.focus();}catch(focusError){}if(scanMode!=='continuous')setTimeout(function(){try{window.close();}catch(closeError){}},180);}catch(e){if(fallback)fallback.style.display='block';var input=document.getElementById('manualValue');if(input)input.value=value;setStatus('Hasil QR belum dapat dikirim ke aplikasi utama. Kembali ke e-PRESENSI dan buka pemindai lagi.','error');busy=false;}}
  function cameraName(cam,index){return String(cam.label||('Kamera '+(index+1)));}
- function refreshCameraControls(){var canSwitch=!!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia);if(switchButton)switchButton.disabled=!canSwitch||scanMode!=='continuous'||busy||starting||switching;if(cameraLabel){var label=cameraFacingMode==='user'?'Kamera depan':'Kamera belakang';var detail=cameraList.length>1?' · '+cameraList.length+' perangkat terdeteksi':' · pergantian melalui mode kamera';cameraLabel.textContent=label+detail;}}
+ function refreshCameraControls(){var canSwitch=!!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia);if(switchButton)switchButton.disabled=!canSwitch||scanMode!=='continuous'||busy||starting||switching;if(cameraLabel){var label=cameraFacingMode==='user'?'Kamera depan':'Kamera belakang';var hasFront=cameraList.some(function(c){return /front|user|fac(e)?|depan|selfie/i.test(String(c.label||''));});var hasBack=cameraList.some(function(c){return /back|rear|environment|belakang/i.test(String(c.label||''));});var detail=(hasFront&&hasBack)?' · 2 arah kamera': ' · pergantian mode kamera';cameraLabel.textContent=label+detail;}}
  function applyCameraList(list){cameraList=Array.isArray(list)?list.filter(function(c){return c&&c.id;}):[];if(currentCameraId){var found=cameraList.findIndex(function(c){return c.id===currentCameraId;});if(found>=0)cameraIndex=found;}if(cameraIndex<0&&cameraList.length){var back=cameraList.findIndex(function(c){return /back|rear|environment|belakang/i.test(c.label||'');});cameraIndex=back>=0?back:0;}refreshCameraControls();return cameraList;}
  function loadCameras(){if(window.Html5Qrcode&&Html5Qrcode.getCameras){return Html5Qrcode.getCameras().then(applyCameraList).catch(function(){return enumerateFallback();});}return enumerateFallback();}
  function enumerateFallback(){if(!navigator.mediaDevices||!navigator.mediaDevices.enumerateDevices)return Promise.resolve(applyCameraList([]));return navigator.mediaDevices.enumerateDevices().then(function(devices){return applyCameraList(devices.filter(function(d){return d.kind==='videoinput';}).map(function(d){return {id:d.deviceId,label:d.label||''};}));}).catch(function(){return applyCameraList([]);});}
@@ -53,23 +53,23 @@
   unlockAudio();switching=true;if(switchButton)switchButton.disabled=true;
   var oldFacing=cameraFacingMode,oldId=currentCameraId,oldIndex=cameraIndex;
   var nextFacing=oldFacing==='environment'?'user':'environment';
-  /* Prioritaskan facingMode agar empat entri perangkat tidak dilewati satu per satu. */
+  /* Pilih satu ID perangkat untuk arah tujuan. Jangan berputar melalui seluruh daftar kamera. */
   var targetId=cameraIdForFacing(nextFacing);
   setStatus('Mengganti ke kamera '+(nextFacing==='user'?'depan':'belakang')+'…','info');
   stopCameraAsync().then(function(){return new Promise(function(resolve){setTimeout(resolve,1200);});}).then(function(){
    switching=false;cameraFacingMode=nextFacing;currentCameraId='';
-   return startCamera({facingMode:nextFacing}).then(function(){
+   /* Jika label perangkat tersedia, paksa ID kamera terpilih agar lensa lain tidak ikut terpilih otomatis. */
+   return startCamera(targetId||{facingMode:nextFacing}).then(function(){
     if(scanner){
-     /* Catat ID yang sesuai arah kamera, bukan indeks perangkat berikutnya. */
      if(targetId){currentCameraId=targetId;var ix=cameraList.findIndex(function(c){return c.id===targetId;});if(ix>=0)cameraIndex=ix;}
      setStatus('Kamera '+(nextFacing==='user'?'depan':'belakang')+' aktif.','info');
      return;
     }
-    /* Jika facingMode tidak didukung perangkat, coba ID kamera dengan label arah yang sesuai. */
+    /* Jika ID gagal, coba mode arah kamera sebagai cadangan. */
     if(targetId){
      switching=false;cameraFacingMode=nextFacing;currentCameraId='';
-     return new Promise(function(resolve){setTimeout(resolve,700);}).then(function(){return startCamera(targetId);}).then(function(){
-      if(scanner){currentCameraId=targetId;var ix2=cameraList.findIndex(function(c){return c.id===targetId;});if(ix2>=0)cameraIndex=ix2;setStatus('Kamera '+(nextFacing==='user'?'depan':'belakang')+' aktif.','info');return;}
+     return new Promise(function(resolve){setTimeout(resolve,700);}).then(function(){return startCamera({facingMode:nextFacing});}).then(function(){
+      if(scanner){setStatus('Kamera '+(nextFacing==='user'?'depan':'belakang')+' aktif.','info');return;}
       return restorePreviousCamera();
      });
     }
