@@ -43,31 +43,46 @@
  function loadCameras(){if(window.Html5Qrcode&&Html5Qrcode.getCameras){return Html5Qrcode.getCameras().then(applyCameraList).catch(function(){return enumerateFallback();});}return enumerateFallback();}
  function enumerateFallback(){if(!navigator.mediaDevices||!navigator.mediaDevices.enumerateDevices)return Promise.resolve(applyCameraList([]));return navigator.mediaDevices.enumerateDevices().then(function(devices){return applyCameraList(devices.filter(function(d){return d.kind==='videoinput';}).map(function(d){return {id:d.deviceId,label:d.label||''};}));}).catch(function(){return applyCameraList([]);});}
  function startCamera(preferredId){if(scanner||starting||busy||switching)return Promise.resolve();if(!window.isSecureContext){setStatus('Kamera memerlukan halaman HTTPS.','error');if(fallback)fallback.style.display='block';return Promise.resolve();}if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){setStatus('Browser ini tidak menyediakan akses kamera. Periksa browser atau masukkan ID secara manual.','error');if(fallback)fallback.style.display='block';return Promise.resolve();}if(typeof Html5Qrcode==='undefined'){setStatus('Pustaka QR belum dimuat. Periksa koneksi internet lalu muat ulang.','error');if(fallback)fallback.style.display='block';return Promise.resolve();}starting=true;scanner=new Html5Qrcode('reader',{verbose:false});setStatus('Meminta izin kamera… izinkan kamera jika browser bertanya.','info');var cameraConfig=preferredId||{facingMode:cameraFacingMode};if(cameraConfig&&typeof cameraConfig==='object'&&cameraConfig.facingMode)cameraFacingMode=cameraConfig.facingMode;return scanner.start(cameraConfig,{fps:10,qrbox:function(w,h){var side=Math.floor(Math.min(w,h)*.76);return {width:side,height:side};},aspectRatio:1.0},function(text){var value=String(text||'').trim(),now=Date.now();if(scanMode==='continuous'&&value&&value===lastSeenValue&&now-lastSeenAt<1200)return;lastSeenValue=value;lastSeenAt=now;sendValue(value);},function(){if(scanMode==='continuous'&&Date.now()-lastSeenAt>900){lastSeenValue='';}}).then(function(){starting=false;if(typeof cameraConfig==='string')currentCameraId=cameraConfig;if(!busy)setStatus('Kamera aktif. Arahkan QR generus ke dalam bingkai.','info');return loadCameras().then(function(list){if(currentCameraId){var ix=list.findIndex(function(c){return c.id===currentCameraId;});if(ix>=0)cameraIndex=ix;}else if(list.length){var back=list.findIndex(function(c){return /back|rear|environment|belakang/i.test(c.label||'');});cameraIndex=back>=0?back:0;currentCameraId=list[cameraIndex].id;}refreshCameraControls();});}).catch(function(e){starting=false;var name=e&&e.name?e.name:'Error',msg=e&&e.message?e.message:String(e);var failed=scanner;scanner=null;if(failed){try{failed.clear();}catch(clearError){}}setStatus('Kamera gagal diaktifkan ('+name+'): '+msg+'\nPeriksa izin kamera situs ini, lalu muat ulang halaman.','error');if(fallback)fallback.style.display='block';refreshCameraControls();});}
+ function cameraIdForFacing(facing){
+  var pattern=facing==='user'?/front|user|fac(e)?|depan|selfie/i:/back|rear|environment|belakang/i;
+  var found=cameraList.find(function(cam){return pattern.test(String(cam.label||''));});
+  return found?found.id:'';
+ }
  function switchCamera(){
   if(scanMode!=='continuous'||busy||starting||switching)return;
   unlockAudio();switching=true;if(switchButton)switchButton.disabled=true;
   var oldFacing=cameraFacingMode,oldId=currentCameraId,oldIndex=cameraIndex;
   var nextFacing=oldFacing==='environment'?'user':'environment';
-  var targetId='';
-  if(cameraList.length>1){var activeIndex=cameraList.findIndex(function(c){return c.id===oldId;});if(activeIndex<0)activeIndex=oldIndex>=0?oldIndex:0;targetId=cameraList[(activeIndex+1)%cameraList.length].id;}
-  setStatus('Mengganti kamera. Mohon tunggu hingga kamera baru aktif…','info');
+  /* Prioritaskan facingMode agar empat entri perangkat tidak dilewati satu per satu. */
+  var targetId=cameraIdForFacing(nextFacing);
+  setStatus('Mengganti ke kamera '+(nextFacing==='user'?'depan':'belakang')+'…','info');
   stopCameraAsync().then(function(){return new Promise(function(resolve){setTimeout(resolve,1200);});}).then(function(){
    switching=false;cameraFacingMode=nextFacing;currentCameraId='';
-   return startCamera(targetId||{facingMode:nextFacing}).then(function(){
-    if(scanner){if(targetId){currentCameraId=targetId;cameraIndex=cameraList.findIndex(function(c){return c.id===targetId;});}return;}
-    /* Jika pemilihan perangkat langsung gagal, coba metode facingMode. */
-    switching=false;cameraFacingMode=nextFacing;currentCameraId='';
-    return new Promise(function(resolve){setTimeout(resolve,700);}).then(function(){return startCamera({facingMode:nextFacing});}).then(function(){
-     if(scanner)return;
-     /* Upaya terakhir: pulihkan kamera sebelumnya agar layar tidak dibiarkan hitam. */
-     switching=false;cameraFacingMode=oldFacing;currentCameraId='';
-     return new Promise(function(resolve){setTimeout(resolve,700);}).then(function(){return startCamera(oldId||{facingMode:oldFacing});}).then(function(){
-      if(scanner){currentCameraId=oldId;cameraIndex=oldIndex;setStatus('Kamera tujuan tidak dapat dibuka. Kamera sebelumnya dipulihkan.','error');}
-      else setStatus('Kamera depan dan belakang gagal dibuka. Tutup aplikasi lain yang memakai kamera, lalu muat ulang pemindai.','error');
+   return startCamera({facingMode:nextFacing}).then(function(){
+    if(scanner){
+     /* Catat ID yang sesuai arah kamera, bukan indeks perangkat berikutnya. */
+     if(targetId){currentCameraId=targetId;var ix=cameraList.findIndex(function(c){return c.id===targetId;});if(ix>=0)cameraIndex=ix;}
+     setStatus('Kamera '+(nextFacing==='user'?'depan':'belakang')+' aktif.','info');
+     return;
+    }
+    /* Jika facingMode tidak didukung perangkat, coba ID kamera dengan label arah yang sesuai. */
+    if(targetId){
+     switching=false;cameraFacingMode=nextFacing;currentCameraId='';
+     return new Promise(function(resolve){setTimeout(resolve,700);}).then(function(){return startCamera(targetId);}).then(function(){
+      if(scanner){currentCameraId=targetId;var ix2=cameraList.findIndex(function(c){return c.id===targetId;});if(ix2>=0)cameraIndex=ix2;setStatus('Kamera '+(nextFacing==='user'?'depan':'belakang')+' aktif.','info');return;}
+      return restorePreviousCamera();
      });
-    });
+    }
+    return restorePreviousCamera();
    });
-  }).catch(function(e){switching=false;setStatus('Tidak berhasil beralih kamera: '+(e&&e.message?e.message:String(e)),'error');refreshCameraControls();}).then(function(){switching=false;refreshCameraControls();});
+  }).catch(function(e){return restorePreviousCamera(e);}).then(function(){switching=false;refreshCameraControls();});
+  function restorePreviousCamera(error){
+   switching=false;cameraFacingMode=oldFacing;currentCameraId='';
+   return new Promise(function(resolve){setTimeout(resolve,700);}).then(function(){return startCamera(oldId||{facingMode:oldFacing});}).then(function(){
+    if(scanner){currentCameraId=oldId;cameraIndex=oldIndex;setStatus('Kamera tujuan tidak dapat dibuka. Kamera sebelumnya dipulihkan.','error');}
+    else setStatus('Kamera tujuan gagal dibuka. Kamera sebelumnya juga tidak dapat dipulihkan. Muat ulang pemindai. '+(error&&error.message?error.message:''),'error');
+   });
+  }
  }
  function handleResult(msg){var kind=msg.kind==='success'?'success':msg.kind==='duplicate'?'duplicate':'error';setStatus((kind==='success'?'BERHASIL TERCATAT\n':kind==='duplicate'?'SUDAH TERCATAT HADIR\n':'PENCATATAN GAGAL\n')+(msg.message||'Hasil pemeriksaan QR diterima.'),kind);beep(kind);}
  window.addEventListener('message',function(ev){var msg=ev.data;if(ev.origin!==parentOrigin||!msg||msg.token!==token)return;if(msg.type==='PPG_QR_HISTORY'&&msg.ok){addHistory(msg);}else if(msg.type==='PPG_QR_RESULT'){handleResult(msg);}else if(msg.type==='PPG_QR_RESUME'){busy=false;setStatus(msg.message||'Siap memindai QR berikutnya…','info');if(scanMode!=='continuous')setTimeout(function(){startCamera();},350);refreshCameraControls();}else if(msg.type==='PPG_QR_STOP'){busy=true;stopCamera();setStatus('Pemindai ditutup dari aplikasi utama.','info');refreshCameraControls();}});
